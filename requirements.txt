@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+langgraph
+langchain-core
+pydantic
+# Optional, only for the LLM extraction path:
+# langchain-openai
+# langchain-anthropic

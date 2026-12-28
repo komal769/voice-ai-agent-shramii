@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shramii Voice AI Agent</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 text-slate-800">
+<header class="bg-indigo-700 text-white px-6 py-4 flex flex-wrap items-center gap-3">
+  <h1 class="text-xl font-bold">Shramii Voice AI Agent</h1>
+  <span class="text-indigo-200 text-sm">Repair-visit confirmation simulation &middot; mock data only</span>
+  <span id="slotDate" class="ml-auto text-sm bg-indigo-800 rounded px-3 py-1"></span>
+  <button onclick="resetData()" class="bg-white text-indigo-700 text-sm font-semibold rounded px-3 py-1">Reset mock data</button>
+</header>
+
+<main class="max-w-7xl mx-auto p-4 grid lg:grid-cols-3 gap-4">
+  <!-- Call simulation -->
+  <section class="bg-white rounded-xl shadow p-4">
+    <h2 class="font-bold mb-2">1. Calling Agent — simulate a call</h2>
+    <label class="text-sm text-slate-500">Customer visit</label>
+    <select id="visitSelect" class="w-full border rounded p-2 mb-3"></select>
+    <div class="bg-slate-900 text-green-300 rounded-lg p-3 text-sm min-h-[110px] whitespace-pre-wrap" id="phoneScreen">Select a customer and press a key.
+Agent will say: "Press 1 to confirm tomorrow's visit, 2 to cancel, 3 to reschedule."</div>
+    <div class="grid grid-cols-4 gap-2 mt-3">
+      <button onclick="pressKey('1')" class="bg-green-600 text-white font-bold rounded py-3">1<br><span class="text-xs font-normal">Confirm</span></button>
+      <button onclick="pressKey('2')" class="bg-red-600 text-white font-bold rounded py-3">2<br><span class="text-xs font-normal">Cancel</span></button>
+      <button onclick="pressKey('3')" class="bg-amber-500 text-white font-bold rounded py-3">3<br><span class="text-xs font-normal">Reschedule</span></button>
+      <button onclick="pressKey('7')" class="bg-slate-500 text-white font-bold rounded py-3">7<br><span class="text-xs font-normal">Wrong key</span></button>
+    </div>
+    <button onclick="pressKey(null)" class="w-full mt-2 border border-slate-400 rounded py-2 text-sm font-semibold">No answer</button>
+    <label class="text-sm text-slate-500 block mt-4">Customer says (Hindi / English free text)</label>
+    <textarea id="freeText" rows="3" class="w-full border rounded p-2"
+      placeholder="e.g. Meri washing machine se paani leak ho raha hai, ghar Green Park School ke paas hai, subah 9 baje aana"></textarea>
+    <p class="text-xs text-slate-400 mt-1">Tip: type the text first, then press a key — both go in one call.</p>
+    <div class="flex flex-wrap gap-1 mt-2" id="examples"></div>
+  </section>
+
+  <!-- Agent flow / result -->
+  <section class="bg-white rounded-xl shadow p-4">
+    <h2 class="font-bold mb-2">2. Agent flow &amp; decision</h2>
+    <div id="flow" class="flex flex-wrap gap-1 mb-3 text-xs"></div>
+    <div id="decision" class="text-sm space-y-2">
+      <p class="text-slate-500">Run a call to see the detail-agent JSON, the decision agent's one-line reason, and any human handoff.</p>
+    </div>
+    <h3 class="font-bold mt-5 mb-2">Ask the FAQ (RAG)</h3>
+    <div class="flex gap-2">
+      <input id="faqQ" class="flex-1 border rounded p-2 text-sm" placeholder="What is the AC general service price?">
+      <button onclick="askFaq()" class="bg-indigo-600 text-white rounded px-3 text-sm font-semibold">Ask</button>
+    </div>
+    <div id="faqA" class="text-sm mt-2"></div>
+    <h3 class="font-bold mt-5 mb-2">Human handoff queue</h3>
+    <div id="humanQueue" class="text-sm space-y-1"></div>
+  </section>
+
+  <!-- Schedule -->
+  <section class="bg-white rounded-xl shadow p-4">
+    <h2 class="font-bold mb-2">3. Decision Agent — tomorrow's schedule</h2>
+    <div id="schedule" class="space-y-3 text-sm"></div>
+    <h3 class="font-bold mt-5 mb-2">Waiting list</h3>
+    <div id="waiting" class="text-sm space-y-1"></div>
+  </section>
+</main>
+
+<section class="max-w-7xl mx-auto px-4 pb-8">
+  <div class="bg-white rounded-xl shadow p-4">
+    <div class="flex items-center gap-3">
+      <h2 class="font-bold">Assignment test cases (8)</h2>
+      <button onclick="runTests()" class="bg-indigo-600 text-white rounded px-3 py-1 text-sm font-semibold">Run all 8</button>
+      <span class="text-xs text-slate-400">Each case runs on fresh mock data; data is reset afterwards.</span>
+    </div>
+    <div id="testResults" class="mt-3 overflow-x-auto"></div>
+  </div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const EXAMPLES = [
+  "Actually, I will not be home",
+  "Come sometime after lunch, maybe",
+  "Please shift my visit to the morning 9 baje slot",
+  "There is a burning smell coming from my AC",
+  "How much will the repair cost?",
+  "Do not call me again",
+  "Meri washing machine se paani leak ho raha hai, ghar Green Park School ke paas hai, subah 9 baje aana"
+];
+$('examples').innerHTML = EXAMPLES.map(e =>
+  `<button class="text-xs bg-slate-100 hover:bg-slate-200 rounded px-2 py-1" onclick="document.getElementById('freeText').value=this.textContent">${e}</button>`).join('');
+
+async function api(path, body) {
+  const res = await fetch(path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)} : {});
+  return res.json();
+}
+async function loadState() {
+  const s = await api('/api/state');
+  $('slotDate').textContent = 'Visits for: ' + s.slot_date;
+  $('visitSelect').innerHTML = s.visits.map(v =>
+    `<option value="${v.id}">${v.customer_name} — ${v.appliance}, ${v.slot}, ${v.technician_name} [${v.status}]</option>`).join('');
+  const byTech = {};
+  s.schedule.forEach(r => (byTech[r.technician] = byTech[r.technician] || []).push(r));
+  $('schedule').innerHTML = Object.entries(byTech).map(([tech, rows]) => `
+    <div><p class="font-semibold text-indigo-700">${tech}</p>
+    ${rows.map(r => `<div class="flex gap-2 border-l-4 border-indigo-300 pl-2 py-1">
+      <span class="font-mono text-xs">${r.slot}</span>
+      <span>${r.customer} — ${r.appliance} <span class="text-slate-400">(${r.status})</span></span></div>`).join('')}</div>`).join('');
+  $('waiting').innerHTML = s.waiting_list.map(w =>
+    `<div class="flex justify-between border-b py-1"><span>#${w.priority} ${w.customer_name} — ${w.appliance}, wants ${w.preferred_slot}</span>
+     <span class="${w.status==='promoted'?'text-green-600 font-semibold':'text-slate-400'}">${w.status}</span></div>`).join('');
+  $('humanQueue').innerHTML = s.human_queue.length ? s.human_queue.map(h =>
+    `<div class="border-l-4 ${h.urgency==='urgent'?'border-red-500 bg-red-50':'border-amber-400 bg-amber-50'} pl-2 py-1">
+     <b>${h.customer_name}</b> (${h.urgency})<br><span class="text-slate-600">${h.reason}</span></div>`).join('')
+    : '<p class="text-slate-400">Empty — no case needs a human right now.</p>';
+}
+async function pressKey(key) {
+  const r = await api('/api/call', {visit_id: +$('visitSelect').value, key_pressed: key, free_text: $('freeText').value});
+  $('phoneScreen').textContent = r.messages.join('\n\n');
+  $('flow').innerHTML = r.flow.map((n,i) =>
+    `${i?'<span class="self-center">→</span>':''}<span class="bg-indigo-100 text-indigo-800 rounded px-2 py-1 font-semibold">${n}</span>`).join('');
+  $('decision').innerHTML = `
+    <p><b>Intent:</b> ${r.intent} &nbsp; <b>Decision:</b> ${r.decision} &nbsp; <b>Status:</b> ${r.visit_status}</p>
+    <p class="bg-slate-50 border rounded p-2"><b>One-line reason:</b> ${r.reason}</p>
+    ${r.human_handoff ? `<p class="text-red-600 font-semibold">→ Sent to human (${r.urgency})</p>` : ''}
+    ${r.detail_json ? `<p class="font-semibold">Detail-agent JSON <span class="text-slate-400 font-normal">(${r.detail_json.extraction_mode})</span></p>
+      <pre class="bg-slate-900 text-green-300 rounded p-2 text-xs overflow-x-auto">${JSON.stringify(r.detail_json, null, 2)}</pre>` : ''}`;
+  $('freeText').value = '';
+  loadState();
+}
+async function askFaq() {
+  const r = await api('/api/faq', {text: $('faqQ').value});
+  $('faqA').innerHTML = `<div class="border rounded p-2 ${r.answered?'bg-green-50':'bg-amber-50'}">
+    ${r.answer}<br><span class="text-xs text-slate-400">${r.answered ? 'Source: FAQ section "'+r.source_section+'", score '+r.score : 'Not in FAQ (score '+r.score+') → human handoff'}</span></div>`;
+}
+async function runTests() {
+  $('testResults').innerHTML = '<p class="text-sm text-slate-500">Running…</p>';
+  const r = await api('/api/test-cases', {});
+  $('testResults').innerHTML = `<table class="w-full text-sm">
+    <tr class="text-left border-b"><th class="py-1 pr-2">Case</th><th class="pr-2">Customer behaviour</th><th class="pr-2">Decision</th><th class="pr-2">Human?</th><th>Reason</th></tr>
+    ${r.results.map(t => `<tr class="border-b align-top"><td class="py-1 pr-2">${t.case}</td><td class="pr-2">${t.behaviour}</td>
+      <td class="pr-2 font-semibold">${t.decision}</td><td class="pr-2">${t.human_handoff?'Yes':'No'}</td><td>${t.reason}</td></tr>`).join('')}</table>`;
+  loadState();
+}
+async function resetData() { await api('/api/reset', {}); $('phoneScreen').textContent = 'Mock data reset: 10 visits, 3 technicians, 4 waiting list.'; loadState(); }
+loadState();
+</script>
+</body>
+</html>
